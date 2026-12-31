@@ -1,4 +1,4 @@
-import { parse, parseDocument, stringify, isSeq } from 'yaml';
+import { parse, parseDocument, stringify, isMap, isSeq, type Document, type YAMLSeq } from 'yaml';
 
 export type Template = 'gallery' | 'journal';
 
@@ -13,6 +13,18 @@ export interface Post {
 	images: PostImage[];
 }
 
+export interface SavedPost extends Post {
+	/** Place in pure.yml's list of posts. */
+	index: number;
+}
+
+export interface PostEdit {
+	timestamp: string;
+	title: string;
+	/** `index` is the photo's place in the saved post, or null for a new photo. */
+	images: (PostImage & { index: number | null })[];
+}
+
 export interface Site {
 	name: string | null;
 	avatar: string | null;
@@ -21,7 +33,7 @@ export interface Site {
 	/** Path of the first published copy, relative to the site root. */
 	prefix: string;
 	/** Newest first. */
-	posts: Post[];
+	posts: SavedPost[];
 }
 
 // Builds the site with pure and publishes it to GitLab Pages.
@@ -47,11 +59,9 @@ export function newSiteFiles(name: string, template: Template): Record<string, s
 
 export function parseSite(yml: string): Site {
 	const config = parse(yml) ?? {};
-	const posts: Post[] = (Array.isArray(config.posts) ? config.posts : []).map((post: Post) => ({
-		timestamp: String(post?.timestamp ?? ''),
-		title: post?.title ? String(post.title) : undefined,
-		images: (Array.isArray(post?.images) ? post.images : []).filter((image) => image?.path)
-	}));
+	const posts: SavedPost[] = (Array.isArray(config.posts) ? config.posts : []).map(
+		(post: unknown, index: number) => ({ ...readPost(post), index })
+	);
 	posts.sort((a, b) => sortKey(b) - sortKey(a));
 
 	return {
@@ -62,6 +72,74 @@ export function parseSite(yml: string): Site {
 		prefix: Array.isArray(config.prefixes) ? String(config.prefixes[0] ?? '') : '',
 		posts
 	};
+}
+
+function readPost(data: unknown): Post {
+	const post = data as Partial<Post> | null;
+	return {
+		timestamp: String(post?.timestamp ?? ''),
+		title: post?.title ? String(post.title) : undefined,
+		images: (Array.isArray(post?.images) ? post.images : [])
+			.filter((image) => image?.path)
+			.map(({ path, caption }) => ({
+				path: String(path),
+				...(caption ? { caption: String(caption) } : {})
+			}))
+	};
+}
+
+/** Changes a post in pure.yml, touching only what is different. Fails if the post isn't as it was. */
+export function editPost(yml: string, original: SavedPost, edit: PostEdit): string {
+	const doc = parseDocument(yml);
+	if (doc.errors.length > 0) throw new Error("This site's pure.yml has a mistake in it.");
+
+	const posts = doc.get('posts');
+	const { index, ...content } = original;
+	const same = (item: unknown) =>
+		isMap(item) && JSON.stringify(readPost(item.toJS(doc))) === JSON.stringify(content);
+	const items = isSeq(posts) ? posts.items : [];
+	// Posts added since then will have pushed it down the list.
+	const post = same(items[index]) ? items[index] : items.find(same);
+	if (!isMap(post)) throw new Error('This post has changed since you opened it.');
+
+	const unchanged =
+		edit.timestamp === original.timestamp &&
+		edit.title === (original.title ?? '') &&
+		edit.images.length === original.images.length &&
+		edit.images.every(({ index, path, caption }, i) => {
+			const before = original.images[i];
+			return index === i && path === before.path && caption === before.caption;
+		});
+	if (unchanged) return yml;
+
+	if (edit.timestamp !== original.timestamp) post.set('timestamp', edit.timestamp);
+	if (edit.title !== (original.title ?? '')) {
+		if (edit.title) post.set('title', edit.title);
+		else post.delete('title');
+	}
+
+	const list = post.get('images') as YAMLSeq;
+	const saved = list.items.filter((item) => isMap(item) && item.get('path'));
+	list.items = edit.images.map((image) => editImage(doc, saved, original, image));
+	return doc.toString({ lineWidth: 0 });
+}
+
+function editImage(
+	doc: Document,
+	saved: unknown[],
+	original: SavedPost,
+	{ index, path, caption }: PostEdit['images'][number]
+) {
+	if (index === null) return doc.createNode(caption ? { path, caption } : { path });
+	const node = saved[index];
+	if (!isMap(node)) throw new Error('This post has changed since you opened it.');
+	const before = original.images[index];
+	if (path !== before.path) node.set('path', path);
+	if (caption !== before.caption) {
+		if (caption) node.set('caption', caption);
+		else node.delete('caption');
+	}
+	return node;
 }
 
 /** Adds a post to the top of pure.yml, leaving everything else in the file alone. */
@@ -83,6 +161,10 @@ export function addPost(yml: string, post: Post): string {
 
 function sortKey(post: Post): number {
 	return new Date(post.timestamp).getTime() || 0;
+}
+
+export function isDay(text: string): boolean {
+	return /^\d{4}-\d{2}-\d{2}$/.test(text) && !isNaN(Date.parse(text));
 }
 
 export function formatDate(timestamp: string): string {
@@ -141,6 +223,13 @@ export function photoFolder(
 		.join('')
 		.replace(/^-+|-+$/g, '');
 	return `${slug ? `${post.day}-${slug}` : post.day}/${photoDay}`;
+}
+
+/** The folder a saved journal post keeps its days in. */
+export function postFolder(post: Post): string {
+	const folders = (post.images[0]?.path ?? '').split('/').slice(0, -1);
+	if (isDay(folders[folders.length - 1] ?? '')) folders.pop();
+	return folders.join('/');
 }
 
 /** Makes a repo name from a site name. */

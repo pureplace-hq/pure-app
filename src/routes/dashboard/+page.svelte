@@ -10,7 +10,7 @@
 	import { getProvider } from '$lib/providers';
 	import type { Pipeline, Repo } from '$lib/providers/types';
 	import { errorText, getSelectedRepo, getToken, isExpired, logout } from '$lib/session';
-	import { parseSite, type Post, type Site } from '$lib/site';
+	import { parseSite, type SavedPost, type Site } from '$lib/site';
 
 	const BUILD_CHECK_MS = 8000;
 	const FINISHED = ['success', 'failed', 'canceled', 'skipped', 'manual'];
@@ -19,7 +19,7 @@
 	let site = $state.raw<Site | null>(null);
 	let pagesUrl = $state<string | null>(null);
 	let pipeline = $state.raw<Pipeline | null>(null);
-	let openPost = $state.raw<Post | null>(null);
+	let openPost = $state.raw<SavedPost | null>(null);
 	let dialog = $state<HTMLDialogElement>();
 	let error = $state('');
 
@@ -78,7 +78,7 @@
 		if (active && publishing) timer = setTimeout(checkBuild, BUILD_CHECK_MS);
 	}
 
-	function show(post: Post) {
+	function show(post: SavedPost) {
 		openPost = post;
 		dialog?.showModal();
 	}

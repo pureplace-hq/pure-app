@@ -42,8 +42,10 @@ export interface CommitData {
 }
 
 export interface CommitAction {
-	action: 'create' | 'update' | 'delete';
+	action: 'create' | 'update' | 'delete' | 'move';
 	file_path: string;
+	/** Where a moved file was. */
+	previous_path?: string;
 	content?: string;
 	encoding?: 'text' | 'base64';
 	/** Rejects an update if the file changed after this commit. */

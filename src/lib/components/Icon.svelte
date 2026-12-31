@@ -6,6 +6,7 @@
 		logout: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9',
 		link: 'M14 5h5v5M19 5l-9 9M17 14v5H5V7h5',
 		photo: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01',
+		edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
 		text: 'M5 7h14M5 12h14M5 17h8',
 		stack: 'M8 8h12v12H8zM16 8V4H4v12h4'
 	};

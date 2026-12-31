@@ -3,6 +3,11 @@ import type { Repo } from '$lib/providers/types';
 
 const cache = new Map<string, Promise<string>>();
 
+/** Forgets loaded photos, for when a path may now hold a different one. */
+export function forgetImages() {
+	cache.clear();
+}
+
 /** Loads a photo from the repo as an object URL. Private repos need the token, so a plain src won't do. */
 export function loadImage(token: string, repo: Repo, path: string): Promise<string> {
 	const cleanPath = path.replace(/^(\.?\/)+/, '');

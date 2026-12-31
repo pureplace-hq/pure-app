@@ -1,8 +1,10 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import PhotoThumb from './PhotoThumb.svelte';
 	import { discardPhotos, newDay, takePhotos, type Day, type Photo } from '$lib/photos';
+	import type { Repo } from '$lib/providers/types';
 
-	let { days = $bindable() }: { days: Day[] } = $props();
+	let { repo, days = $bindable() }: { repo: Repo; days: Day[] } = $props();
 
 	let dialog = $state<HTMLDialogElement>();
 	let open = $state<{ day: Day; photo: Photo } | null>(null);
@@ -95,9 +97,9 @@
 				<button
 					class="photo"
 					onclick={() => show(day, photo)}
-					aria-label="Edit {photo.caption || photo.file.name}"
+					aria-label="Edit {photo.caption || photo.name}"
 				>
-					<img src={photo.preview} alt="" />
+					<PhotoThumb {repo} {photo} />
 					{#if photo.caption.trim()}
 						<span class="captioned"><Icon name="text" size={16} /></span>
 					{/if}
@@ -122,7 +124,7 @@
 <dialog bind:this={dialog} onclose={() => (open = null)} aria-label="Photo">
 	{#if open}
 		<form method="dialog">
-			<img src={open.photo.preview} alt={open.photo.file.name} />
+			<div class="large"><PhotoThumb {repo} photo={open.photo} natural /></div>
 			<!-- svelte-ignore a11y_autofocus -->
 			<input
 				class="field"
@@ -194,12 +196,6 @@
 		border-radius: 8px;
 	}
 
-	.photo img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
 	.captioned {
 		position: absolute;
 		right: 5px;
@@ -253,10 +249,13 @@
 		gap: 12px;
 	}
 
-	form img {
-		max-height: 50dvh;
-		margin: 0 auto;
+	.large {
+		overflow: hidden;
 		border-radius: 8px;
+	}
+
+	.large :global(img) {
+		max-height: 50dvh;
 	}
 
 	.actions {
