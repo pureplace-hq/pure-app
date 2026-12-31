@@ -3,11 +3,14 @@
 	import PhotoThumb from './PhotoThumb.svelte';
 	import { discardPhotos, newDay, takePhotos, type Day, type Photo } from '$lib/photos';
 	import type { Repo } from '$lib/providers/types';
+	import { moveItem, reorder, slide } from '$lib/reorder';
 
 	let { repo, days = $bindable() }: { repo: Repo; days: Day[] } = $props();
 
 	let dialog = $state<HTMLDialogElement>();
 	let open = $state<{ day: Day; photo: Photo } | null>(null);
+	let caption = $state('');
+	let pressedOutside = false;
 
 	function formatDay(date: string): string {
 		const thisYear = date.startsWith(`${new Date().getFullYear()}-`);
@@ -56,7 +59,14 @@
 
 	function show(day: Day, photo: Photo) {
 		open = { day, photo };
+		caption = photo.caption;
 		dialog?.showModal();
+	}
+
+	// Outside the dialog's box, the target is the dialog itself. The press has to start there
+	// too, so selecting text and letting go outside doesn't close it.
+	function cancelOutside(event: MouseEvent) {
+		if (pressedOutside && event.target === dialog) dialog?.close();
 	}
 
 	function removeOpenPhoto() {
@@ -92,10 +102,12 @@
 			{/if}
 		</div>
 
-		<div class="photos">
+		<div class="photos" {@attach reorder((from, to) => moveItem(day.photos, from, to))}>
 			{#each day.photos as photo (photo.id)}
 				<button
 					class="photo"
+					data-item
+					animate:slide
 					onclick={() => show(day, photo)}
 					aria-label="Edit {photo.caption || photo.name}"
 				>
@@ -121,14 +133,20 @@
 
 <button class="button quiet" onclick={addDay}><Icon name="plus" size={20} /> Add day</button>
 
-<dialog bind:this={dialog} onclose={() => (open = null)} aria-label="Photo">
+<dialog
+	bind:this={dialog}
+	onclose={() => (open = null)}
+	onpointerdown={(event) => (pressedOutside = event.target === dialog)}
+	onclick={cancelOutside}
+	aria-label="Photo"
+>
 	{#if open}
-		<form method="dialog">
+		<form method="dialog" onsubmit={() => open && (open.photo.caption = caption)}>
 			<div class="large"><PhotoThumb {repo} photo={open.photo} natural /></div>
 			<!-- svelte-ignore a11y_autofocus -->
 			<input
 				class="field"
-				bind:value={open.photo.caption}
+				bind:value={caption}
 				placeholder="Caption"
 				aria-label="Caption"
 				autocomplete="off"
@@ -183,6 +201,7 @@
 	}
 
 	.photos {
+		position: relative;
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
 		gap: 6px;
@@ -232,7 +251,7 @@
 		width: min(100% - 32px, 480px);
 		max-height: calc(100dvh - 32px);
 		margin: auto;
-		padding: 16px;
+		padding: 0;
 		border: 0;
 		border-radius: 16px;
 		background: var(--bg);
@@ -247,6 +266,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
+		padding: 16px;
 	}
 
 	.large {

@@ -20,6 +20,7 @@
 	} from '$lib/photos';
 	import { getProvider } from '$lib/providers';
 	import type { CommitAction, Repo } from '$lib/providers/types';
+	import { moveItem, reorder, slide } from '$lib/reorder';
 	import { errorText, getSelectedRepo, getToken, isExpired, logout } from '$lib/session';
 	import {
 		addPost,
@@ -258,24 +259,28 @@
 		{:else}
 			<input class="field" type="datetime-local" bind:value={datetime} aria-label="Date and time" />
 
-			{#each photos as photo (photo.id)}
-				<div class="photo">
-					<div class="thumb"><PhotoThumb {repo} {photo} /></div>
-					<input
-						bind:value={photo.caption}
-						placeholder="Caption"
-						aria-label="Caption for {photo.name}"
-						autocomplete="off"
-					/>
-					<button
-						class="icon-button"
-						onclick={() => removePhoto(photo)}
-						aria-label="Remove {photo.name}"
-					>
-						<Icon name="close" size={20} />
-					</button>
+			{#if photos.length > 0}
+				<div class="photos" {@attach reorder((from, to) => moveItem(photos, from, to))}>
+					{#each photos as photo (photo.id)}
+						<div class="photo" data-item animate:slide>
+							<div class="thumb"><PhotoThumb {repo} {photo} /></div>
+							<input
+								bind:value={photo.caption}
+								placeholder="Caption"
+								aria-label="Caption for {photo.name}"
+								autocomplete="off"
+							/>
+							<button
+								class="icon-button"
+								onclick={() => removePhoto(photo)}
+								aria-label="Remove {photo.name}"
+							>
+								<Icon name="close" size={20} />
+							</button>
+						</div>
+					{/each}
 				</div>
-			{/each}
+			{/if}
 
 			<label class="picker" class:large={photos.length === 0}>
 				<input
@@ -305,7 +310,15 @@
 		opacity: 0.5;
 	}
 
+	.photos {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
 	.photo {
+		position: relative;
 		display: flex;
 		align-items: center;
 		gap: 12px;
@@ -317,6 +330,7 @@
 		height: 72px;
 		overflow: hidden;
 		border-radius: 8px;
+		cursor: grab;
 	}
 
 	.photo .icon-button {

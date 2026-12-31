@@ -173,3 +173,21 @@ a {
 .notice button {
 	font-weight: 600;
 }
+
+[data-item] {
+	-webkit-touch-callout: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+[data-item] input {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+[data-dragging] {
+	z-index: 1;
+	scale: 1.05;
+	opacity: 0.9;
+	cursor: grabbing;
+}
