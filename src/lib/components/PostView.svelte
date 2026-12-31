@@ -37,8 +37,9 @@
 		{#if group.heading}<h3>{group.heading}</h3>{/if}
 		{#each group.images as image, i (i)}
 			<figure>
+				{#if sections && image.caption}<figcaption class="above">{image.caption}</figcaption>{/if}
 				<RepoImage {repo} path={image.path} alt={image.caption || post.title || 'Photo'} natural />
-				{#if image.caption}<figcaption>{image.caption}</figcaption>{/if}
+				{#if !sections && image.caption}<figcaption>{image.caption}</figcaption>{/if}
 			</figure>
 		{/each}
 	{/each}
@@ -95,5 +96,11 @@
 
 	figcaption {
 		padding-top: 8px;
+	}
+
+	/* Closer to its own photo than to the one before. */
+	figcaption.above {
+		padding-top: 4px;
+		padding-bottom: 8px;
 	}
 </style>
