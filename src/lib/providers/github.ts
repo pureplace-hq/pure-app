@@ -1,4 +1,4 @@
-import type { OAuthProvider, User, Repo, TokenData, FileTreeItem, CommitData } from './types';
+import type { OAuthProvider, User, Repo, TokenData, FileTreeItem, CommitData, RepoFile, Pipeline } from './types';
 
 // Helper to create S256 code challenge
 async function createS256CodeChallenge(codeVerifier: string): Promise<string> {
@@ -41,13 +41,6 @@ export class GitHubProvider implements OAuthProvider {
 	}
 
 	async exchangeToken(code: string, codeVerifier: string): Promise<TokenData> {
-		console.log('GitHub token exchange request:', {
-			client_id: this.clientId,
-			code: code.substring(0, 10) + '...',
-			redirect_uri: this.redirectUri,
-			has_code_verifier: !!codeVerifier
-		});
-
 		let response;
 		try {
 			response = await fetch('https://github.com/login/oauth/access_token', {
@@ -68,11 +61,7 @@ export class GitHubProvider implements OAuthProvider {
 			throw new Error(`Network error during token exchange: ${fetchError.message}`);
 		}
 
-		console.log('GitHub token exchange response status:', response.status);
-
 		const responseText = await response.text();
-		console.log('GitHub token exchange response body:', responseText);
-
 		if (!response.ok) {
 			throw new Error(`Token exchange failed: ${response.status} ${responseText}`);
 		}
@@ -188,7 +177,7 @@ export class GitHubProvider implements OAuthProvider {
 		repoId: string | number,
 		filePath: string,
 		ref?: string
-	): Promise<any> {
+	): Promise<RepoFile> {
 		// For GitHub, we need the repo full_name (owner/repo), not just the ID
 		throw new Error('GitHub getFile requires full_name, not ID. Use getFileByName instead.');
 	}
@@ -217,7 +206,7 @@ export class GitHubProvider implements OAuthProvider {
 		return await response.json();
 	}
 
-	async createCommit(token: string, repoId: string | number, commit: CommitData): Promise<any> {
+	async createCommit(token: string, repoId: string | number, commit: CommitData): Promise<void> {
 		// GitHub doesn't have a single-commit API like GitLab
 		// We need to use the Git Data API which is more complex
 		// For now, throw an error - this needs special implementation
@@ -232,5 +221,21 @@ export class GitHubProvider implements OAuthProvider {
 		// GitHub's commit API is more complex - requires creating blobs, trees, and commits separately
 		// This is a simplified version that won't work for multiple files
 		throw new Error('GitHub multi-file commits require Git Data API implementation (complex).');
+	}
+
+	async createRepo(): Promise<Repo> {
+		throw new Error('GitHub createRepo is not implemented.');
+	}
+
+	async getRawFile(): Promise<Blob> {
+		throw new Error('GitHub getRawFile is not implemented.');
+	}
+
+	async getSiteUrl(): Promise<string | null> {
+		throw new Error('GitHub getSiteUrl is not implemented.');
+	}
+
+	async getLatestPipeline(): Promise<Pipeline | null> {
+		throw new Error('GitHub getLatestPipeline is not implemented.');
 	}
 }

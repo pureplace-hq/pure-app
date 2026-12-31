@@ -1,4 +1,14 @@
-import type { OAuthProvider, User, Repo, TokenData, FileTreeItem, CommitData } from './types';
+import {
+	ApiError,
+	type OAuthProvider,
+	type User,
+	type Repo,
+	type TokenData,
+	type FileTreeItem,
+	type CommitData,
+	type RepoFile,
+	type Pipeline
+} from './types';
 import { GitLab } from 'arctic';
 
 export class GitLabProvider implements OAuthProvider {
@@ -51,18 +61,48 @@ export class GitLabProvider implements OAuthProvider {
 		return await response.json();
 	}
 
-	async getUser(token: string): Promise<User> {
-		const response = await fetch(`${this.baseUrl}/api/v4/user`, {
+	private async request(
+		token: string,
+		path: string,
+		params: Record<string, string> = {},
+		body?: unknown
+	): Promise<Response> {
+		const response = await fetch(`${this.baseUrl}/api/v4${path}?${new URLSearchParams(params)}`, {
+			method: body ? 'POST' : 'GET',
 			headers: {
-				Authorization: `Bearer ${token}`
-			}
+				Authorization: `Bearer ${token}`,
+				...(body ? { 'Content-Type': 'application/json' } : {})
+			},
+			body: body ? JSON.stringify(body) : undefined
 		});
 
 		if (!response.ok) {
-			throw new Error('Failed to fetch user info');
+			throw new ApiError(await errorMessage(response), response.status);
 		}
+		return response;
+	}
 
-		const data = await response.json();
+	private async listAll<T>(
+		token: string,
+		path: string,
+		params: Record<string, string>
+	): Promise<T[]> {
+		const perPage = 100;
+		const items: T[] = [];
+		for (let page = 1; ; page++) {
+			const response = await this.request(token, path, {
+				...params,
+				per_page: String(perPage),
+				page: String(page)
+			});
+			const batch: T[] = await response.json();
+			items.push(...batch);
+			if (batch.length < perPage) return items;
+		}
+	}
+
+	async getUser(token: string): Promise<User> {
+		const data = await (await this.request(token, '/user')).json();
 		return {
 			id: data.id,
 			username: data.username,
@@ -74,29 +114,22 @@ export class GitLabProvider implements OAuthProvider {
 	}
 
 	async listRepos(token: string): Promise<Repo[]> {
-		const response = await fetch(
-			`${this.baseUrl}/api/v4/projects?membership=true&per_page=100&order_by=last_activity_at`,
-			{
-				headers: {
-					Authorization: `Bearer ${token}`
-				}
-			}
+		const projects = await this.listAll<GitLabProject>(token, '/projects', {
+			membership: 'true',
+			archived: 'false',
+			order_by: 'last_activity_at'
+		});
+		return projects.map(toRepo);
+	}
+
+	async createRepo(token: string, name: string): Promise<Repo> {
+		const response = await this.request(
+			token,
+			'/projects',
+			{},
+			{ name, path: name, visibility: 'private', pages_access_level: 'public' }
 		);
-
-		if (!response.ok) {
-			throw new Error('Failed to fetch repositories');
-		}
-
-		const data = await response.json();
-		return data.map((repo: any) => ({
-			id: repo.id,
-			name: repo.name,
-			full_name: repo.path_with_namespace,
-			description: repo.description || null,
-			web_url: repo.web_url,
-			default_branch: repo.default_branch,
-			last_activity_at: repo.last_activity_at
-		}));
+		return toRepo(await response.json());
 	}
 
 	async getFileTree(
@@ -105,84 +138,119 @@ export class GitLabProvider implements OAuthProvider {
 		path: string = '',
 		ref?: string
 	): Promise<FileTreeItem[]> {
-		const params = new URLSearchParams({
-			recursive: 'false',
-			per_page: '100'
-		});
-
-		if (path) params.set('path', path);
-		if (ref) params.set('ref', ref);
-
-		const response = await fetch(
-			`${this.baseUrl}/api/v4/projects/${repoId}/repository/tree?${params}`,
-			{
-				headers: {
-					Authorization: `Bearer ${token}`
-				}
-			}
-		);
-
-		if (!response.ok) {
-			throw new Error('Failed to fetch file tree');
+		try {
+			return await this.listAll<FileTreeItem>(token, `/projects/${repoId}/repository/tree`, {
+				recursive: 'true',
+				...(path ? { path } : {}),
+				...(ref ? { ref } : {})
+			});
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 404) return [];
+			throw err;
 		}
-
-		const data = await response.json();
-		return data.map((item: any) => ({
-			id: item.id,
-			name: item.name,
-			type: item.type,
-			path: item.path,
-			mode: item.mode
-		}));
 	}
 
 	async getFile(
 		token: string,
 		repoId: string | number,
 		filePath: string,
-		ref?: string
-	): Promise<any> {
-		const encodedPath = encodeURIComponent(filePath);
-		const params = new URLSearchParams();
-		if (ref) params.set('ref', ref);
-
-		const response = await fetch(
-			`${this.baseUrl}/api/v4/projects/${repoId}/repository/files/${encodedPath}?${params}`,
-			{
-				headers: {
-					Authorization: `Bearer ${token}`
-				}
-			}
+		ref: string = 'HEAD'
+	): Promise<RepoFile> {
+		const response = await this.request(
+			token,
+			`/projects/${repoId}/repository/files/${encodeURIComponent(filePath)}`,
+			{ ref }
 		);
-
-		if (!response.ok) {
-			throw new Error(`Failed to fetch file: ${filePath}`);
-		}
-
-		return await response.json();
+		const data = await response.json();
+		const bytes = Uint8Array.from(atob(data.content), (char) => char.charCodeAt(0));
+		return { text: new TextDecoder().decode(bytes), last_commit_id: data.last_commit_id };
 	}
 
-	async createCommit(token: string, repoId: string | number, commit: CommitData): Promise<any> {
-		const gitlabCommit = {
-			branch: commit.branch,
-			commit_message: commit.message,
-			actions: commit.actions
-		};
+	async getRawFile(
+		token: string,
+		repoId: string | number,
+		filePath: string,
+		ref: string = 'HEAD'
+	): Promise<Blob> {
+		const response = await this.request(
+			token,
+			`/projects/${repoId}/repository/files/${encodeURIComponent(filePath)}/raw`,
+			{ ref }
+		);
+		return response.blob();
+	}
 
-		const response = await fetch(`${this.baseUrl}/api/v4/projects/${repoId}/repository/commits`, {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				Authorization: `Bearer ${token}`
-			},
-			body: JSON.stringify(gitlabCommit)
-		});
+	async createCommit(token: string, repoId: string | number, commit: CommitData): Promise<void> {
+		await this.request(
+			token,
+			`/projects/${repoId}/repository/commits`,
+			{},
+			{ branch: commit.branch, commit_message: commit.message, actions: commit.actions }
+		);
+	}
 
-		if (!response.ok) {
-			const errorData = await response.text();
-			throw new Error(`Failed to create commit: ${response.status} ${errorData}`);
+	async getSiteUrl(token: string, repoId: string | number): Promise<string | null> {
+		try {
+			const pages = await (await this.request(token, `/projects/${repoId}/pages`)).json();
+			return pages.deployments?.length ? pages.url : null;
+		} catch (err) {
+			// Not published, or not allowed to see the settings
+			if (err instanceof ApiError && [403, 404].includes(err.status)) return null;
+			throw err;
 		}
+	}
 
-		return await response.json();
+	async getLatestPipeline(
+		token: string,
+		repoId: string | number,
+		ref: string
+	): Promise<Pipeline | null> {
+		try {
+			const response = await this.request(token, `/projects/${repoId}/pipelines/latest`, { ref });
+			const data = await response.json();
+			return { status: data.status, web_url: data.web_url };
+		} catch (err) {
+			// No builds yet, or CI is turned off
+			if (err instanceof ApiError && [403, 404].includes(err.status)) return null;
+			throw err;
+		}
+	}
+}
+
+interface GitLabProject {
+	id: number;
+	name: string;
+	path_with_namespace: string;
+	description: string | null;
+	web_url: string;
+	default_branch: string | null;
+	last_activity_at: string;
+}
+
+function toRepo(project: GitLabProject): Repo {
+	return {
+		id: project.id,
+		name: project.name,
+		full_name: project.path_with_namespace,
+		description: project.description || null,
+		web_url: project.web_url,
+		default_branch: project.default_branch || 'main',
+		last_activity_at: project.last_activity_at
+	};
+}
+
+// GitLab's message is a string, or lists of problems by field.
+async function errorMessage(response: Response): Promise<string> {
+	const fallback = `GitLab error (${response.status})`;
+	try {
+		const data = await response.json();
+		const message = data.message ?? data.error;
+		if (typeof message === 'string') return message;
+		if (!message) return fallback;
+		return Object.entries(message)
+			.map(([field, problems]) => `${field} ${[problems].flat().join(', ')}`)
+			.join('; ');
+	} catch {
+		return fallback;
 	}
 }

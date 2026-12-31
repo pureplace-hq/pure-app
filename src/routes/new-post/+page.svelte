@@ -1,611 +1,312 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
-	import * as YAML from 'yaml';
-	import { authStore } from '$lib/auth/store';
+	import { resolve } from '$app/paths';
+	import DayEditor from '$lib/components/DayEditor.svelte';
+	import Icon from '$lib/components/Icon.svelte';
+	import Spinner from '$lib/components/Spinner.svelte';
+	import TopBar from '$lib/components/TopBar.svelte';
+	import { discardPhotos, newDay, takePhotos, type Day, type Photo } from '$lib/photos';
 	import { getProvider } from '$lib/providers';
-	import type { CommitData } from '$lib/providers/types';
+	import type { CommitAction, Repo } from '$lib/providers/types';
+	import { errorText, getSelectedRepo, getToken, isExpired, logout } from '$lib/session';
+	import {
+		addPost,
+		claimPath,
+		localDateTime,
+		parseSite,
+		photoFolder,
+		safeName,
+		type PostImage,
+		type Template
+	} from '$lib/site';
 
-	interface ImageUpload {
-		id: string;
-		file: File;
-		preview: string;
-		caption: string;
-	}
+	let repo = $state.raw<Repo | null>(null);
+	let template = $state<Template | null>(null);
+	let title = $state('');
+	let datetime = $state(localDateTime());
+	// A gallery post has photos, a journal post has days.
+	let photos = $state<Photo[]>([]);
+	let days = $state<Day[]>([newDay(localDateTime().slice(0, 10))]);
+	let sharing = $state(false);
+	let error = $state('');
 
-	let selectedRepo: any = null;
-	let images: ImageUpload[] = [];
-	let fileInput: HTMLInputElement;
-	let postDatetime: string = '';
-	let postTitle: string = '';
-	let accessToken: string | null = null;
-	let pureYmlContent: any = null;
-	let isSubmitting: boolean = false;
-	let statusMessage: string = '';
-	let errorMessage: string = '';
+	const allPhotos = $derived(template === 'journal' ? days.flatMap((day) => day.photos) : photos);
+	const canShare = $derived(!!template && allPhotos.length > 0 && !!title.trim() && !!datetime);
 
-	onMount(async () => {
-		// Get selected repo from sessionStorage
-		const repoData = sessionStorage.getItem('selected_repo');
-
-		if (!repoData) {
-			// No repo selected, redirect to repos page
-			goto(`${base}/repos`);
-			return;
-		}
-
-		selectedRepo = JSON.parse(repoData);
-
-		// Get access token
-		accessToken = sessionStorage.getItem('gitlab_access_token');
-
-		if (!accessToken) {
-			goto(`${base}/`);
-			return;
-		}
-
-		// Set default datetime to now
-		const now = new Date();
-		// Format as YYYY-MM-DDTHH:mm for datetime-local input
-		postDatetime = now.toISOString().slice(0, 16);
-
-		// Fetch pure.yml file from the repository
-		await fetchPureYml();
+	onMount(() => {
+		repo = getSelectedRepo();
+		if (!getToken()) goto(resolve('/'));
+		else if (!repo) goto(resolve('/repos'));
+		else load();
 	});
 
-	async function fetchPureYml() {
-		if (!accessToken || !selectedRepo) return;
+	onDestroy(() => discardPhotos(allPhotos));
 
+	async function load() {
+		if (!repo) return;
+		error = '';
 		try {
-			const provider = getProvider('gitlab');
-			const data = await provider.getFile(
-				accessToken,
-				selectedRepo.id,
+			const file = await getProvider('gitlab').getFile(
+				getToken() ?? '',
+				repo.id,
 				'pure.yml',
-				selectedRepo.default_branch || 'main'
+				repo.default_branch
 			);
-
-			// Decode base64 content
-			const content = atob(data.content);
-			pureYmlContent = YAML.parse(content);
-			console.log('Loaded pure.yml:', pureYmlContent);
+			template = parseSite(file.text).template;
 		} catch (err) {
-			console.error('Error fetching pure.yml:', err);
+			if (isExpired(err)) return logout();
+			error = errorText(err);
 		}
 	}
 
-	function handleFileSelect(event: Event) {
-		const input = event.target as HTMLInputElement;
-		const files = input.files;
+	function removePhoto(photo: Photo) {
+		discardPhotos([photo]);
+		photos = photos.filter((other) => other.id !== photo.id);
+	}
 
-		if (!files) return;
+	async function share() {
+		if (!repo || !template || !canShare || sharing) return;
+		sharing = true;
+		error = '';
 
-		for (let i = 0; i < files.length; i++) {
-			const file = files[i];
+		try {
+			const token = getToken() ?? '';
+			const provider = getProvider('gitlab');
+			const branch = repo.default_branch;
+			const groups =
+				template === 'journal'
+					? days
+							.filter((day) => day.photos.length > 0)
+							.toSorted((a, b) => a.date.localeCompare(b.date))
+					: [{ date: datetime.slice(0, 10), photos }];
+			// A journal post is dated by its last day.
+			const post = { day: groups[groups.length - 1].date, title: title.trim() };
+			const time = (template === 'journal' ? localDateTime() : datetime).slice(11, 16);
 
-			// Only accept image files
-			if (!file.type.startsWith('image/')) {
-				continue;
+			// Read again now, so posts added since this page opened are kept.
+			const config = await provider.getFile(token, repo.id, 'pure.yml', branch);
+
+			const placed = groups.flatMap((group) => {
+				const folder = photoFolder(template!, post, group.date);
+				return group.photos.map((photo) => ({ photo, folder }));
+			});
+
+			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- only used while sharing
+			const taken = new Set<string>();
+			for (const folder of new Set(placed.map((item) => item.folder))) {
+				const tree = await provider.getFileTree(token, repo.id, folder, branch);
+				for (const item of tree) taken.add(item.path.toLowerCase());
 			}
 
-			// Create preview URL
-			const preview = URL.createObjectURL(file);
-
-			// Add to images array
-			images = [
-				...images,
-				{
-					id: crypto.randomUUID(),
-					file,
-					preview,
-					caption: ''
-				}
-			];
-		}
-
-		// Reset file input
-		input.value = '';
-	}
-
-	function removeImage(id: string) {
-		const image = images.find((img) => img.id === id);
-		if (image) {
-			// Revoke preview URL to free memory
-			URL.revokeObjectURL(image.preview);
-		}
-
-		images = images.filter((img) => img.id !== id);
-	}
-
-	async function handleDone() {
-		if (images.length === 0) return;
-
-		statusMessage = '';
-		errorMessage = '';
-		isSubmitting = true;
-
-		try {
-			statusMessage = 'Preparing files...';
-
-			// Parse the selected datetime
-			const postDate = new Date(postDatetime);
-			const dateFolder = postDate.toISOString().split('T')[0]; // YYYY-MM-DD
-			const isoTimestamp = postDate.toISOString(); // Full ISO format
-
-			console.log('=== PREPARING GITLAB SINGLE COMMIT API CALL ===');
-			console.log('Post Date:', dateFolder);
-			console.log('ISO Timestamp:', isoTimestamp);
-
-			// Prepare actions array for single commit
-			const actions = [];
-			const imageObjects = [];
-
-		// Add image file actions
-		for (const image of images) {
-			const filePath = `${dateFolder}/${image.file.name}`;
-
-			// Read file as base64
-			const base64Content = await fileToBase64(image.file);
+			const actions: CommitAction[] = [];
+			const images: PostImage[] = [];
+			for (const { photo, folder } of placed) {
+				const path = claimPath(`${folder}/${safeName(photo.file.name) || 'photo'}`, taken);
+				const caption = photo.caption.trim();
+				images.push(caption ? { path, caption } : { path });
+				actions.push({
+					action: 'create',
+					file_path: path,
+					content: await toBase64(photo.file),
+					encoding: 'base64'
+				});
+			}
 
 			actions.push({
-				action: 'create',
-				file_path: filePath,
-				content: base64Content,
-				encoding: 'base64'
+				action: 'update',
+				file_path: 'pure.yml',
+				content: addPost(config.text, {
+					timestamp: `${post.day}T${time}:00`,
+					title: post.title,
+					images
+				}),
+				last_commit_id: config.last_commit_id
 			});
 
-			// Build image object for pure.yml
-			const imageObj: any = {
-				path: filePath
-			};
-			if (image.caption) {
-				imageObj.caption = image.caption;
-			}
-			imageObjects.push(imageObj);
-		}
-
-		// Prepare pure.yml update
-		const updatedYml = { ...pureYmlContent };
-		if (!updatedYml.posts) {
-			updatedYml.posts = [];
-		}
-
-		const newPost = {
-			timestamp: isoTimestamp,
-			title: postTitle,
-			images: imageObjects
-		};
-
-		// Add new post as first element
-		updatedYml.posts.unshift(newPost);
-
-		const updatedYmlString = YAML.stringify(updatedYml);
-		// Use TextEncoder to handle Unicode characters properly
-		const ymlBase64 = btoa(
-			String.fromCharCode(...new TextEncoder().encode(updatedYmlString))
-		);
-
-		// Add pure.yml update action
-		actions.push({
-			action: 'update',
-			file_path: 'pure.yml',
-			content: ymlBase64,
-			encoding: 'base64'
-		});
-
-		// Build single commit API request
-		const commitData: CommitData = {
-			branch: selectedRepo.default_branch || 'main',
-			message: `Add post for ${dateFolder}`,
-			actions: actions
-		};
-
-		console.log('\n=== SINGLE COMMIT API REQUEST ===');
-		console.log('Commit data:', commitData);
-
-		console.log('\n=== ACTIONS ===');
-		actions.forEach((action, idx) => {
-			console.log(`\nAction ${idx + 1}:`, {
-				action: action.action,
-				file_path: action.file_path,
-				encoding: action.encoding,
-				content_length: action.content.length
+			await provider.createCommit(token, repo.id, {
+				branch,
+				message: `Add post for ${post.day}`,
+				actions
 			});
-		});
-
-		console.log('\n=== NEW POST OBJECT ===');
-		console.log(newPost);
-
-		console.log('\n=== UPDATED PURE.YML CONTENT ===');
-		console.log(updatedYmlString);
-
-			// Actually make the API call
-			statusMessage = 'Creating commit on GitLab...';
-
-			const provider = getProvider('gitlab');
-			const result = await provider.createCommit(accessToken, selectedRepo.id, commitData);
-
-			console.log('\n=== COMMIT SUCCESSFUL ===');
-			console.log('Commit ID:', result.id);
-			console.log('Commit URL:', result.web_url);
-			console.log('Full response:', result);
-
-			statusMessage = `Post created successfully! Commit: ${result.id}`;
-
-			// Clean up preview URLs
-			images.forEach((img) => URL.revokeObjectURL(img.preview));
-
-			// Navigate back to dashboard after showing success
-			setTimeout(() => {
-				goto(`${base}/dashboard`);
-			}, 2000);
-
-		} catch (error: any) {
-			console.error('\n=== COMMIT FAILED ===');
-			console.error('Error:', error);
-			console.error('Full error response:', error?.fullResponse);
-
-			// Display detailed error message
-			if (error?.fullResponse) {
-				errorMessage = `Failed to create post:\n${error.message}\n\nFull error details: ${JSON.stringify(error.fullResponse, null, 2)}`;
-			} else {
-				errorMessage = `Failed to create post: ${error?.message || 'Unknown error'}`;
-			}
-			statusMessage = '';
-		} finally {
-			isSubmitting = false;
+			await goto(resolve('/dashboard'));
+		} catch (err) {
+			error = errorText(err);
+			sharing = false;
 		}
 	}
 
-	async function fileToBase64(file: File): Promise<string> {
-		return new Promise((resolve, reject) => {
+	function toBase64(file: File): Promise<string> {
+		return new Promise((done, reject) => {
 			const reader = new FileReader();
-			reader.onload = () => {
-				const result = reader.result as string;
-				// Remove data URL prefix (e.g., "data:image/png;base64,")
-				const base64 = result.split(',')[1];
-				resolve(base64);
-			};
-			reader.onerror = reject;
+			reader.onload = () => done((reader.result as string).split(',')[1] ?? '');
+			reader.onerror = () => reject(new Error(`Couldn't read ${file.name}.`));
 			reader.readAsDataURL(file);
 		});
 	}
-
-	function cancel() {
-		// Clean up preview URLs
-		images.forEach((img) => URL.revokeObjectURL(img.preview));
-		goto(`${base}/dashboard`);
-	}
 </script>
 
-<div class="container">
-	<h1>New Post</h1>
+<TopBar title="New post">
+	{#snippet left()}
+		<a class="icon-button" href={resolve('/dashboard')} aria-label="Cancel"><Icon name="close" /></a
+		>
+	{/snippet}
+	{#snippet right()}
+		<button class="share" onclick={share} disabled={!canShare || sharing}>
+			{#if sharing}<Spinner size={20} label="Sharing" />{:else}Share{/if}
+		</button>
+	{/snippet}
+</TopBar>
 
-	{#if selectedRepo}
-		<div class="repo-info">
-			<p>Repository: <strong>{selectedRepo.path_with_namespace}</strong></p>
-		</div>
-	{/if}
+{#if error}
+	<p class="notice" role="alert">
+		<span class="error">{error}</span>
+		{#if !template}<button onclick={load}>Retry</button>{/if}
+	</p>
+{/if}
 
-	<div class="post-info-section">
-		<h2>Post Details</h2>
-
-		<label>
-			<span>Post Title:</span>
-			<input
-				type="text"
-				bind:value={postTitle}
-				placeholder="Enter post title..."
-				required
-			/>
-		</label>
-
-		<label>
-			<span>Date & Time:</span>
-			<input
-				type="datetime-local"
-				bind:value={postDatetime}
-				required
-			/>
-		</label>
-	</div>
-
-	<div class="upload-section">
-		<h2>Upload Images</h2>
-
+{#if template}
+	<main inert={sharing}>
 		<input
-			type="file"
-			bind:this={fileInput}
-			onchange={handleFileSelect}
-			accept="image/*"
-			multiple
-			style="display: none"
+			class="field"
+			bind:value={title}
+			placeholder="Title"
+			aria-label="Title"
+			autocomplete="off"
 		/>
 
-		<button class="upload-btn" onclick={() => fileInput.click()}>Choose Images</button>
-	</div>
+		{#if template === 'journal'}
+			<DayEditor bind:days />
+		{:else}
+			<input class="field" type="datetime-local" bind:value={datetime} aria-label="Date and time" />
 
-	{#if images.length > 0}
-		<div class="images-section">
-			<h2>Images ({images.length})</h2>
+			{#each photos as photo (photo.id)}
+				<div class="photo">
+					<img src={photo.preview} alt={photo.file.name} />
+					<input
+						bind:value={photo.caption}
+						placeholder="Caption"
+						aria-label="Caption for {photo.file.name}"
+						autocomplete="off"
+					/>
+					<button
+						class="icon-button"
+						onclick={() => removePhoto(photo)}
+						aria-label="Remove {photo.file.name}"
+					>
+						<Icon name="close" size={20} />
+					</button>
+				</div>
+			{/each}
 
-			<div class="images-list">
-				{#each images as image (image.id)}
-					<div class="image-item">
-						<img src={image.preview} alt="Preview" />
-
-						<div class="image-controls">
-							<label>
-								<span>Caption (optional):</span>
-								<input
-									type="text"
-									bind:value={image.caption}
-									placeholder="Enter caption..."
-								/>
-							</label>
-
-							<button class="remove-btn" onclick={() => removeImage(image.id)}>
-								Remove
-							</button>
-						</div>
-
-						<div class="image-meta">
-							<p>File: {image.file.name}</p>
-							<p>Size: {(image.file.size / 1024).toFixed(2)} KB</p>
-						</div>
-					</div>
-				{/each}
-			</div>
-		</div>
-	{/if}
-
-	{#if statusMessage}
-		<div class="status-message success">
-			{statusMessage}
-		</div>
-	{/if}
-
-	{#if errorMessage}
-		<div class="status-message error">
-			{errorMessage}
-		</div>
-	{/if}
-
-	<div class="actions">
-		<button class="done-btn" onclick={handleDone} disabled={images.length === 0 || !postTitle.trim() || isSubmitting}>
-			{isSubmitting ? 'Creating Post...' : 'Done'}
-		</button>
-		<button class="cancel-btn" onclick={cancel} disabled={isSubmitting}>Cancel</button>
-	</div>
-</div>
+			<label class="picker" class:large={photos.length === 0}>
+				<input
+					type="file"
+					accept="image/*"
+					multiple
+					onchange={(event) => photos.push(...takePhotos(event.currentTarget))}
+				/>
+				<Icon name={photos.length === 0 ? 'photo' : 'plus'} size={photos.length === 0 ? 40 : 20} />
+				Add photos
+			</label>
+		{/if}
+	</main>
+{:else if !error}
+	<main class="center"><Spinner /></main>
+{/if}
 
 <style>
-	.container {
-		max-width: 900px;
-		margin: 2rem auto;
-		padding: 2rem;
-	}
-
-	h1 {
-		margin-bottom: 1rem;
-	}
-
-	h2 {
-		margin-bottom: 1rem;
-	}
-
-	.repo-info {
-		background-color: #f8f9fa;
-		padding: 1rem;
-		border-radius: 4px;
-		margin-bottom: 2rem;
-	}
-
-	.repo-info p {
-		margin: 0;
-	}
-
-	.post-info-section {
-		background-color: #f8f9fa;
-		padding: 1.5rem;
-		border-radius: 4px;
-		margin-bottom: 2rem;
-	}
-
-	.post-info-section h2 {
-		margin-top: 0;
-		margin-bottom: 1rem;
-	}
-
-	.post-info-section label {
+	main:not(.center) {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
-		margin-bottom: 1rem;
+		gap: 12px;
+		padding: 16px;
 	}
 
-	.post-info-section label:last-of-type {
-		margin-bottom: 0;
+	main[inert] {
+		opacity: 0.5;
 	}
 
-	.post-info-section label span {
-		font-weight: 600;
-		color: #333;
-	}
-
-	.post-info-section input[type='text'],
-	.post-info-section input[type='datetime-local'] {
-		padding: 0.75rem;
-		border: 1px solid #e0e0e0;
-		border-radius: 4px;
-		font-size: 1rem;
-		font-family: inherit;
-	}
-
-	.post-info-section input[type='text']:focus,
-	.post-info-section input[type='datetime-local']:focus {
-		outline: none;
-		border-color: #fc6d26;
-		box-shadow: 0 0 0 3px rgba(252, 109, 38, 0.1);
-	}
-
-	.upload-section {
-		margin-bottom: 2rem;
-	}
-
-	.upload-btn {
-		padding: 1rem 2rem;
-		background-color: #fc6d26;
-		color: white;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-		font-weight: 600;
-		font-size: 1rem;
-	}
-
-	.upload-btn:hover {
-		background-color: #e24329;
-	}
-
-	.images-section {
-		margin-bottom: 2rem;
-	}
-
-	.images-list {
+	.share {
 		display: flex;
+		align-items: center;
+		min-height: 44px;
+		padding: 0 12px;
+		color: var(--link);
+		font-weight: 600;
+	}
+
+	.photo {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.photo img {
+		flex: none;
+		width: 72px;
+		height: 72px;
+		border-radius: 8px;
+		object-fit: cover;
+	}
+
+	.photo .icon-button {
+		flex: none;
+		color: var(--muted);
+	}
+
+	.photo input {
+		flex: 1;
+		min-width: 0;
+		min-height: 44px;
+		border: 0;
+		background: none;
+		font-size: 16px;
+	}
+
+	.picker {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		min-height: 48px;
+		border: 1px dashed var(--line);
+		border-radius: var(--radius);
+		color: var(--muted);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.picker:hover {
+		background: var(--surface);
+	}
+
+	.picker:has(:focus-visible) {
+		outline: 2px solid var(--link);
+		outline-offset: 2px;
+	}
+
+	.picker.large {
 		flex-direction: column;
-		gap: 1.5rem;
+		aspect-ratio: 4 / 3;
 	}
 
-	.image-item {
-		border: 1px solid #e0e0e0;
-		border-radius: 4px;
-		padding: 1rem;
-		background-color: #fff;
+	.picker input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
 	}
 
-	.image-item img {
-		width: 100%;
-		max-width: 400px;
-		height: auto;
-		border-radius: 4px;
-		margin-bottom: 1rem;
-	}
-
-	.image-controls {
+	.notice {
 		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		margin-bottom: 1rem;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 12px 16px;
 	}
 
-	.image-controls label {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-
-	.image-controls label span {
+	.notice button {
 		font-weight: 600;
-	}
-
-	.image-controls input[type='text'] {
-		padding: 0.5rem;
-		border: 1px solid #e0e0e0;
-		border-radius: 4px;
-		font-size: 1rem;
-	}
-
-	.remove-btn {
-		padding: 0.5rem 1rem;
-		background-color: #dc3545;
-		color: white;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-		font-weight: 600;
-		align-self: flex-start;
-	}
-
-	.remove-btn:hover {
-		background-color: #c82333;
-	}
-
-	.image-meta {
-		font-size: 0.85rem;
-		color: #666;
-	}
-
-	.image-meta p {
-		margin: 0.25rem 0;
-	}
-
-	.status-message {
-		padding: 1rem;
-		border-radius: 4px;
-		margin-bottom: 1rem;
-		font-weight: 600;
-		text-align: center;
-	}
-
-	.status-message.success {
-		background-color: #d4edda;
-		color: #155724;
-		border: 1px solid #c3e6cb;
-	}
-
-	.status-message.error {
-		background-color: #f8d7da;
-		color: #721c24;
-		border: 1px solid #f5c6cb;
-		white-space: pre-wrap;
-		text-align: left;
-		font-family: monospace;
-		font-size: 0.9rem;
-		max-height: 400px;
-		overflow-y: auto;
-	}
-
-	.actions {
-		display: flex;
-		gap: 1rem;
-		margin-top: 2rem;
-	}
-
-	.done-btn {
-		padding: 1rem 2rem;
-		background-color: #28a745;
-		color: white;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-		font-weight: 600;
-		font-size: 1.1rem;
-	}
-
-	.done-btn:hover:not(:disabled) {
-		background-color: #218838;
-	}
-
-	.done-btn:disabled {
-		background-color: #6c757d;
-		cursor: not-allowed;
-	}
-
-	.cancel-btn {
-		padding: 1rem 2rem;
-		background-color: #6c757d;
-		color: white;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-		font-weight: 600;
-		font-size: 1.1rem;
-	}
-
-	.cancel-btn:hover {
-		background-color: #5a6268;
 	}
 </style>

@@ -45,6 +45,29 @@ export interface CommitAction {
 	action: 'create' | 'update' | 'delete';
 	file_path: string;
 	content?: string;
+	encoding?: 'text' | 'base64';
+	/** Rejects an update if the file changed after this commit. */
+	last_commit_id?: string;
+}
+
+export interface RepoFile {
+	/** Decoded text. */
+	text: string;
+	last_commit_id: string;
+}
+
+export interface Pipeline {
+	status: string;
+	web_url: string;
+}
+
+export class ApiError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.status = status;
+	}
 }
 
 export interface OAuthProvider {
@@ -52,7 +75,7 @@ export interface OAuthProvider {
 	readonly displayName: string;
 
 	// OAuth flow
-	createAuthUrl(state: string, codeVerifier: string): URL;
+	createAuthUrl(state: string, codeVerifier: string): URL | Promise<URL>;
 	exchangeToken(code: string, codeVerifier: string): Promise<TokenData>;
 
 	// User operations
@@ -60,7 +83,26 @@ export interface OAuthProvider {
 
 	// Repository operations
 	listRepos(token: string): Promise<Repo[]>;
-	getFileTree(token: string, repoId: string | number, path?: string, ref?: string): Promise<FileTreeItem[]>;
-	getFile(token: string, repoId: string | number, filePath: string, ref?: string): Promise<any>;
-	createCommit(token: string, repoId: string | number, commit: CommitData): Promise<any>;
+	/** Creates an empty private repo whose website is public. */
+	createRepo(token: string, name: string): Promise<Repo>;
+	/** Lists every file under a folder. Empty if the folder doesn't exist. */
+	getFileTree(
+		token: string,
+		repoId: string | number,
+		path?: string,
+		ref?: string
+	): Promise<FileTreeItem[]>;
+	getFile(
+		token: string,
+		repoId: string | number,
+		filePath: string,
+		ref?: string
+	): Promise<RepoFile>;
+	getRawFile(token: string, repoId: string | number, filePath: string, ref?: string): Promise<Blob>;
+	createCommit(token: string, repoId: string | number, commit: CommitData): Promise<void>;
+
+	// Publishing
+	/** The address of the published website, or null if it isn't published yet. */
+	getSiteUrl(token: string, repoId: string | number): Promise<string | null>;
+	getLatestPipeline(token: string, repoId: string | number, ref: string): Promise<Pipeline | null>;
 }

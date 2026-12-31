@@ -1,0 +1,141 @@
+:root {
+	color-scheme: light dark;
+	--bg: light-dark(#fff, #000);
+	--surface: light-dark(#f2f2f2, #1c1c1c);
+	--line: light-dark(#e2e2e2, #2a2a2a);
+	--text: light-dark(#0c0c0c, #f5f5f5);
+	--muted: light-dark(#6a6a6a, #a3a3a3);
+	--link: light-dark(#0060c9, #6bb2ff);
+	--danger: light-dark(#c62334, #ff7a86);
+	--radius: 12px;
+	--bar: 52px;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+}
+
+body {
+	background: var(--bg);
+	color: var(--text);
+	font:
+		15px/1.45 system-ui,
+		-apple-system,
+		'Segoe UI',
+		Roboto,
+		sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+img {
+	display: block;
+	max-width: 100%;
+}
+
+button,
+input {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	border: 0;
+	background: none;
+	padding: 0;
+	cursor: pointer;
+}
+
+button:disabled {
+	cursor: default;
+	opacity: 0.4;
+}
+
+a {
+	color: inherit;
+	text-decoration: none;
+}
+
+:focus-visible {
+	outline: 2px solid var(--link);
+	outline-offset: 2px;
+}
+
+.app {
+	max-width: 600px;
+	min-height: 100dvh;
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+}
+
+.center {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 16px;
+	padding: 32px 24px;
+	text-align: center;
+}
+
+.wordmark {
+	font-size: 44px;
+	font-weight: 700;
+	letter-spacing: -0.05em;
+	line-height: 1;
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 20px;
+	border-radius: var(--radius);
+	background: var(--text);
+	color: var(--bg);
+	font-weight: 600;
+}
+
+.button.quiet {
+	background: var(--surface);
+	color: var(--text);
+}
+
+.icon-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+}
+
+.field {
+	width: 100%;
+	min-height: 48px;
+	padding: 0 14px;
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	background: var(--surface);
+	font-size: 16px; /* Smaller text makes iOS zoom in on focus */
+}
+
+.field::placeholder {
+	color: var(--muted);
+	opacity: 1;
+}
+
+.muted {
+	color: var(--muted);
+}
+
+.error {
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}

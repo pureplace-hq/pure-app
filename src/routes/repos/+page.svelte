@@ -1,464 +1,194 @@
+<script lang="ts" module>
+	import type { Repo } from '$lib/providers/types';
+	import type { Site } from '$lib/site';
+
+	interface Entry {
+		repo: Repo;
+		site: Site;
+	}
+
+	// Shown right away when coming back to this page, while the list refreshes.
+	const last: { entries: Entry[] } = { entries: [] };
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
-	import { authStore } from '$lib/auth/store';
+	import { resolve } from '$app/paths';
+	import Icon from '$lib/components/Icon.svelte';
+	import RepoImage from '$lib/components/RepoImage.svelte';
+	import Spinner from '$lib/components/Spinner.svelte';
+	import TopBar from '$lib/components/TopBar.svelte';
 	import { getProvider } from '$lib/providers';
-	import type { Repo, FileTreeItem } from '$lib/providers/types';
+	import { ApiError } from '$lib/providers/types';
+	import { errorText, getToken, isExpired, logout, openSite } from '$lib/session';
+	import { parseSite } from '$lib/site';
 
-	let accessToken: string | null = null;
-	let loading = true;
-	let repositories: Repo[] = [];
-	let selectedRepoId: string = '';
-	let selectedRepo: Repo | null = null;
-	let fileTree: FileTreeItem[] = [];
-	let loadingFiles = false;
+	let entries = $state.raw<Entry[]>(last.entries);
+	let loading = $state(true);
+	let error = $state('');
 
-	onMount(async () => {
-		// Get access token from sessionStorage
-		accessToken = sessionStorage.getItem('gitlab_access_token');
-
-		if (!accessToken) {
-			// No token, redirect to login
-			goto(`${base}/`);
-			return;
-		}
-
-		try {
-			const provider = getProvider('gitlab');
-			// Fetch user's repositories
-			repositories = await provider.listRepos(accessToken);
-			loading = false;
-		} catch (err) {
-			console.error('Error fetching repos:', err);
-			loading = false;
-		}
+	onMount(() => {
+		if (getToken()) load();
+		else goto(resolve('/'));
 	});
 
-	async function handleRepoSelect() {
-		if (!selectedRepoId || !accessToken) return;
-
-		selectedRepo = repositories.find(r => r.id.toString() === selectedRepoId.toString()) || null;
-		loadingFiles = true;
-		fileTree = [];
+	async function load() {
+		const token = getToken() ?? '';
+		loading = true;
+		error = '';
 
 		try {
-			const provider = getProvider('gitlab');
-			// Fetch repository file tree
-			fileTree = await provider.getFileTree(accessToken, selectedRepoId);
+			const repos = await getProvider('gitlab').listRepos(token);
+			const found: (Entry | null)[] = repos.map(() => null);
+			let unchecked = 0;
+			let next = 0;
+
+			// A repo is a site if it has a pure.yml. Checks a few repos at a time.
+			async function check() {
+				while (next < repos.length) {
+					const i = next++;
+					const repo = repos[i];
+					try {
+						const file = await getProvider('gitlab').getFile(
+							token,
+							repo.id,
+							'pure.yml',
+							repo.default_branch
+						);
+						found[i] = { repo, site: parseSite(file.text) };
+						if (last.entries.length === 0) entries = found.filter((entry) => entry !== null);
+					} catch (err) {
+						if (isExpired(err)) throw err;
+						// 403 and 404: no pure.yml, or the repo's files aren't open to this user
+						if (!(err instanceof ApiError && [403, 404].includes(err.status))) unchecked++;
+					}
+				}
+			}
+			await Promise.all(Array.from({ length: 8 }, check));
+
+			entries = found.filter((entry) => entry !== null);
+			last.entries = entries;
+			if (unchecked > 0) error = "Some sites couldn't be loaded.";
 		} catch (err) {
-			console.error('Error fetching file tree:', err);
-		} finally {
-			loadingFiles = false;
+			if (isExpired(err)) return logout();
+			error = errorText(err);
 		}
+		loading = false;
 	}
 
-	function getFileIcon(type: string, name: string) {
-		if (type === 'tree') return '📁';
-
-		// Simple file type detection by extension
-		const ext = name.split('.').pop()?.toLowerCase();
-		switch (ext) {
-			case 'js':
-			case 'ts':
-			case 'jsx':
-			case 'tsx':
-				return '📜';
-			case 'json':
-				return '📋';
-			case 'md':
-				return '📝';
-			case 'css':
-			case 'scss':
-				return '🎨';
-			case 'html':
-				return '🌐';
-			case 'png':
-			case 'jpg':
-			case 'jpeg':
-			case 'gif':
-			case 'svg':
-				return '🖼️';
-			default:
-				return '📄';
-		}
-	}
-
-	function selectRepo() {
-		if (!selectedRepo) return;
-
-		// Store selected repo in sessionStorage
-		sessionStorage.setItem('selected_repo', JSON.stringify(selectedRepo));
-
-		// Navigate to dashboard
-		goto(`${base}/dashboard`);
-	}
-
-	function logout() {
-		// Clear all stored tokens and user info
-		sessionStorage.removeItem('gitlab_access_token');
-		sessionStorage.removeItem('gitlab_refresh_token');
-		sessionStorage.removeItem('oauth_state');
-		sessionStorage.removeItem('code_verifier');
-		sessionStorage.removeItem('selected_repo');
-
-		// Navigate to home page
-		goto(`${base}/`);
-	}
+	const cover = ({ site }: Entry) => site.avatar ?? site.posts[0]?.images[0]?.path;
 </script>
 
-<div class="container">
-	<div class="header">
-		<h1>Your GitLab Repositories</h1>
-		<button class="logout-btn" onclick={logout}>Logout</button>
-	</div>
+<TopBar title="Sites">
+	{#snippet left()}
+		<button class="icon-button" onclick={logout} aria-label="Log out"><Icon name="logout" /></button
+		>
+	{/snippet}
+	{#snippet right()}
+		<a class="icon-button" href={resolve('/new-site')} aria-label="New site"><Icon name="plus" /></a
+		>
+	{/snippet}
+</TopBar>
 
-	{#if loading}
-		<div class="loading">
-			<p>Loading repositories...</p>
-		</div>
-	{:else if repositories.length === 0}
-		<div class="empty">
-			<p>No repositories found</p>
-			<a href="{base}/">Go back home</a>
-		</div>
-	{:else}
-		<div class="repo-selector">
-			<label for="repo-select">
-				<strong>Select a repository:</strong>
-			</label>
-			<select id="repo-select" bind:value={selectedRepoId} onchange={handleRepoSelect}>
-				<option value="">-- Choose a repository --</option>
-				{#each repositories as repo}
-					<option value={repo.id}>
-						{repo.full_name}
-					</option>
-				{/each}
-			</select>
-		</div>
+{#if error}
+	<p class="notice" role="alert">
+		<span class="error">{error}</span>
+		<button onclick={load}>Retry</button>
+	</p>
+{/if}
 
-		{#if selectedRepo}
-			<div class="repo-details">
-				<div class="repo-header">
-					<h2>{selectedRepo.name}</h2>
-					<a href={selectedRepo.web_url} target="_blank" class="gitlab-link">
-						View on GitLab →
-					</a>
-				</div>
-
-				<button class="select-btn" onclick={selectRepo}>Select This Repository</button>
-
-				{#if selectedRepo.description}
-					<p class="description">{selectedRepo.description}</p>
-				{/if}
-
-				<div class="repo-stats">
-					<div class="stat">
-						<span class="label">Visibility:</span>
-						<span class="value visibility-{selectedRepo.visibility}">
-							{selectedRepo.visibility}
+{#if entries.length > 0}
+	<ul>
+		{#each entries as entry (entry.repo.id)}
+			{@const path = cover(entry)}
+			<li>
+				<button class="site" onclick={() => openSite(entry.repo)}>
+					<span class="cover">
+						{#if path}<RepoImage repo={entry.repo} {path} />{/if}
+					</span>
+					<span class="text">
+						<strong>{entry.site.name ?? entry.repo.name}</strong>
+						<span class="muted">
+							{entry.site.posts.length}
+							{entry.site.posts.length === 1 ? 'post' : 'posts'}
 						</span>
-					</div>
-					<div class="stat">
-						<span class="label">Default Branch:</span>
-						<span class="value">{selectedRepo.default_branch || 'N/A'}</span>
-					</div>
-					<div class="stat">
-						<span class="label">Stars:</span>
-						<span class="value">⭐ {selectedRepo.star_count}</span>
-					</div>
-					<div class="stat">
-						<span class="label">Forks:</span>
-						<span class="value">🔱 {selectedRepo.forks_count}</span>
-					</div>
-					<div class="stat">
-						<span class="label">Last Updated:</span>
-						<span class="value">{new Date(selectedRepo.last_activity_at).toLocaleString()}</span>
-					</div>
-				</div>
-
-				<div class="file-tree-section">
-					<h3>Repository Files</h3>
-
-					{#if loadingFiles}
-						<p class="loading-files">Loading files...</p>
-					{:else if fileTree.length === 0}
-						<p class="empty-tree">No files found</p>
-					{:else}
-						<div class="file-tree">
-							{#each fileTree as item}
-								<div class="file-item {item.type}">
-									<span class="icon">{getFileIcon(item.type, item.name)}</span>
-									<span class="name">{item.name}</span>
-									<span class="type-badge">{item.type}</span>
-								</div>
-							{/each}
-						</div>
-					{/if}
-				</div>
-			</div>
-		{/if}
+					</span>
+				</button>
+			</li>
+		{/each}
+	</ul>
+	{#if loading && last.entries.length === 0}
+		<div class="more"><Spinner size={22} /></div>
 	{/if}
-</div>
+{:else if loading}
+	<main class="center"><Spinner /></main>
+{:else if !error}
+	<main class="center">
+		<p class="muted">No sites yet</p>
+		<a class="button" href={resolve('/new-site')}>New site</a>
+	</main>
+{/if}
 
 <style>
-	.container {
-		max-width: 1000px;
-		margin: 2rem auto;
-		padding: 2rem;
+	ul {
+		padding: 8px 0;
+		list-style: none;
 	}
 
-	.header {
+	.site {
 		display: flex;
-		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 2rem;
-		gap: 1rem;
-		flex-wrap: wrap;
-	}
-
-	h1 {
-		color: #333;
-		margin: 0;
-		flex: 1;
-	}
-
-	.logout-btn {
-		padding: 0.75rem 1.5rem;
-		background-color: #6c757d;
-		color: white;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-		font-weight: 600;
-		font-size: 0.95rem;
-		transition: background-color 0.2s;
-	}
-
-	.logout-btn:hover {
-		background-color: #5a6268;
-	}
-
-	.loading, .empty {
-		text-align: center;
-		padding: 2rem;
-	}
-
-	.repo-selector {
-		margin-bottom: 2rem;
-		padding: 1.5rem;
-		background-color: #f8f9fa;
-		border-radius: 8px;
-	}
-
-	.repo-selector label {
-		display: block;
-		margin-bottom: 0.5rem;
-		color: #333;
-	}
-
-	select {
+		gap: 14px;
 		width: 100%;
-		padding: 0.75rem;
-		font-size: 1rem;
-		border: 2px solid #e0e0e0;
-		border-radius: 4px;
-		background-color: white;
-		cursor: pointer;
-		transition: border-color 0.2s;
+		padding: 10px 16px;
+		text-align: left;
 	}
 
-	select:hover {
-		border-color: #fc6d26;
+	.site:hover {
+		background: var(--surface);
 	}
 
-	select:focus {
-		outline: none;
-		border-color: #fc6d26;
-		box-shadow: 0 0 0 3px rgba(252, 109, 38, 0.1);
+	.cover {
+		flex: none;
+		width: 56px;
+		height: 56px;
+		overflow: hidden;
+		border-radius: 50%;
+		background: var(--surface);
 	}
 
-	.repo-details {
-		background-color: white;
-		border: 1px solid #e0e0e0;
-		border-radius: 8px;
-		padding: 2rem;
-		margin-top: 2rem;
-	}
-
-	.repo-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		margin-bottom: 1rem;
-		flex-wrap: wrap;
-		gap: 1rem;
-	}
-
-	.repo-header h2 {
-		margin: 0;
-		color: #333;
-	}
-
-	.gitlab-link {
-		color: #fc6d26;
-		text-decoration: none;
-		font-weight: 600;
-		padding: 0.5rem 1rem;
-		border: 2px solid #fc6d26;
-		border-radius: 4px;
-		transition: all 0.2s;
-	}
-
-	.gitlab-link:hover {
-		background-color: #fc6d26;
-		color: white;
-	}
-
-	.description {
-		color: #666;
-		margin-bottom: 1.5rem;
-		font-size: 1.1rem;
-	}
-
-	.repo-stats {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: 1rem;
-		margin-bottom: 2rem;
-		padding: 1rem;
-		background-color: #f8f9fa;
-		border-radius: 6px;
-	}
-
-	.stat {
+	.text {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		min-width: 0;
 	}
 
-	.stat .label {
-		font-size: 0.85rem;
-		color: #666;
-		font-weight: 600;
-	}
-
-	.stat .value {
-		font-size: 1rem;
-		color: #333;
-	}
-
-	.value.visibility-private {
-		color: #856404;
-		font-weight: 600;
-	}
-
-	.value.visibility-public {
-		color: #0c5460;
-		font-weight: 600;
-	}
-
-	.file-tree-section {
-		margin-top: 2rem;
-	}
-
-	.file-tree-section h3 {
-		color: #333;
-		margin-bottom: 1rem;
-	}
-
-	.loading-files, .empty-tree {
-		text-align: center;
-		color: #666;
-		padding: 2rem;
-		background-color: #f8f9fa;
-		border-radius: 6px;
-	}
-
-	.file-tree {
-		border: 1px solid #e0e0e0;
-		border-radius: 6px;
+	.text strong {
 		overflow: hidden;
-		max-height: 500px;
-		overflow-y: auto;
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
-	.file-item {
+	.text .muted {
+		font-size: 13px;
+	}
+
+	.notice {
 		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-		padding: 0.75rem 1rem;
-		border-bottom: 1px solid #f0f0f0;
-		transition: background-color 0.2s;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 12px 16px;
 	}
 
-	.file-item:last-child {
-		border-bottom: none;
-	}
-
-	.file-item:hover {
-		background-color: #f8f9fa;
-	}
-
-	.file-item.tree {
+	.notice button {
 		font-weight: 600;
 	}
 
-	.file-item .icon {
-		font-size: 1.2rem;
-		flex-shrink: 0;
-	}
-
-	.file-item .name {
-		flex: 1;
-		color: #333;
-	}
-
-	.file-item.tree .name {
-		color: #fc6d26;
-	}
-
-	.type-badge {
-		font-size: 0.75rem;
-		padding: 0.25rem 0.5rem;
-		background-color: #e0e0e0;
-		border-radius: 3px;
-		color: #666;
-		text-transform: uppercase;
-	}
-
-	.file-item.tree .type-badge {
-		background-color: #fce8dd;
-		color: #fc6d26;
-	}
-
-	a {
-		color: #fc6d26;
-		text-decoration: none;
-	}
-
-	a:hover {
-		text-decoration: underline;
-	}
-
-	.select-btn {
-		width: 100%;
-		padding: 1rem 2rem;
-		margin: 1.5rem 0;
-		font-size: 1.2rem;
-		background-color: #28a745;
-		color: white;
-		border: none;
-		border-radius: 6px;
-		cursor: pointer;
-		font-weight: 700;
-		box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-		transition: all 0.2s;
-	}
-
-	.select-btn:hover {
-		background-color: #218838;
-		box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
-		transform: translateY(-1px);
+	.more {
+		display: flex;
+		justify-content: center;
+		padding: 16px;
 	}
 </style>
