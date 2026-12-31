@@ -7,6 +7,7 @@
 	import PhotoThumb from './PhotoThumb.svelte';
 	import Spinner from './Spinner.svelte';
 	import TopBar from './TopBar.svelte';
+	import { compressPhoto, getPhotoSize, setPhotoSize } from '$lib/compress';
 	import { forgetImages } from '$lib/images';
 	import {
 		discardPhotos,
@@ -47,10 +48,12 @@
 	// A gallery post has photos, a journal post has days.
 	let photos = $state<Photo[]>([]);
 	let days = $state<Day[]>([newDay(localDateTime().slice(0, 10))]);
+	let photoSize = $state(getPhotoSize());
 	let sharing = $state(false);
 	let error = $state('');
 
 	const allPhotos = $derived(template === 'journal' ? days.flatMap((day) => day.photos) : photos);
+	const hasNewPhotos = $derived(allPhotos.some((photo) => photo.source.kind === 'new'));
 	const canShare = $derived(
 		!!template &&
 			allPhotos.length > 0 &&
@@ -179,18 +182,27 @@
 					continue;
 				}
 
-				const path = claimPath(`${folder}/${safeName(photo.name) || 'photo'}`, taken);
+				const claim = (name: string) => claimPath(`${folder}/${safeName(name) || 'photo'}`, taken);
+				if (source.kind === 'saved') {
+					const path = claim(photo.name);
+					images.push({ index, path, caption });
+					actions.push({
+						action: 'move',
+						file_path: path,
+						previous_path: source.path.replace(/^\.\//, '')
+					});
+					continue;
+				}
+
+				const file = await compressPhoto(source.file, photoSize);
+				const path = claim(file.name);
 				images.push({ index, path, caption });
-				actions.push(
-					source.kind === 'saved'
-						? { action: 'move', file_path: path, previous_path: source.path.replace(/^\.\//, '') }
-						: {
-								action: 'create',
-								file_path: path,
-								content: await toBase64(source.file),
-								encoding: 'base64'
-							}
-				);
+				actions.push({
+					action: 'create',
+					file_path: path,
+					content: await toBase64(file),
+					encoding: 'base64'
+				});
 			}
 
 			const content = original
@@ -293,6 +305,26 @@
 				Add photos
 			</label>
 		{/if}
+
+		{#if !editing || hasNewPhotos}
+			<fieldset>
+				<legend>Photo size</legend>
+				<div class="sizes">
+					{#each [['standard', 'Standard'], ['high', 'High'], ['original', 'Original']] as const as [size, label] (size)}
+						<label>
+							<input
+								type="radio"
+								name="photo-size"
+								value={size}
+								bind:group={photoSize}
+								onchange={() => setPhotoSize(photoSize)}
+							/>
+							{label}
+						</label>
+					{/each}
+				</div>
+			</fieldset>
+		{/if}
 	</main>
 {:else if !error}
 	<main class="center"><Spinner /></main>
@@ -373,6 +405,53 @@
 	.picker.large {
 		flex-direction: column;
 		aspect-ratio: 4 / 3;
+	}
+
+	fieldset {
+		padding: 0;
+		border: 0;
+	}
+
+	.sizes {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		padding: 3px;
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+
+	legend {
+		margin-bottom: 6px;
+		padding: 0;
+		color: var(--muted);
+		font-size: 13px;
+		font-weight: 600;
+	}
+
+	.sizes label {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 44px;
+		border-radius: 9px;
+		color: var(--muted);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.sizes label:has(:checked) {
+		background: var(--bg);
+		color: var(--text);
+	}
+
+	.sizes label:has(:focus-visible) {
+		outline: 2px solid var(--link);
+	}
+
+	.sizes input {
+		position: absolute;
+		opacity: 0;
 	}
 
 	.picker input {
