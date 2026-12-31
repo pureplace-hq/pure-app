@@ -92,6 +92,9 @@
 	{/snippet}
 	{#snippet right()}
 		{#if site}
+			<a class="icon-button" href={resolve('/settings')} aria-label="Settings">
+				<Icon name="settings" />
+			</a>
 			<a class="icon-button" href={resolve('/new-post')} aria-label="New post"
 				><Icon name="plus" /></a
 			>

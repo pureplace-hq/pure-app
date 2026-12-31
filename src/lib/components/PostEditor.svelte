@@ -14,6 +14,7 @@
 		savedDays,
 		savedPhotos,
 		takePhotos,
+		toBase64,
 		type Day,
 		type Photo
 	} from '$lib/photos';
@@ -219,15 +220,6 @@
 			sharing = false;
 		}
 	}
-
-	function toBase64(file: File): Promise<string> {
-		return new Promise((done, reject) => {
-			const reader = new FileReader();
-			reader.onload = () => done((reader.result as string).split(',')[1] ?? '');
-			reader.onerror = () => reject(new Error(`Couldn't read ${file.name}.`));
-			reader.readAsDataURL(file);
-		});
-	}
 </script>
 
 <TopBar title={editing ? 'Edit post' : 'New post'}>
@@ -236,7 +228,7 @@
 		>
 	{/snippet}
 	{#snippet right()}
-		<button class="share" onclick={share} disabled={!canShare || sharing}>
+		<button class="text-button" onclick={share} disabled={!canShare || sharing}>
 			{#if sharing}<Spinner size={20} label={editing ? 'Saving' : 'Sharing'} />{:else}{editing
 					? 'Save'
 					: 'Share'}{/if}
@@ -313,15 +305,6 @@
 		opacity: 0.5;
 	}
 
-	.share {
-		display: flex;
-		align-items: center;
-		min-height: 44px;
-		padding: 0 12px;
-		color: var(--link);
-		font-weight: 600;
-	}
-
 	.photo {
 		display: flex;
 		align-items: center;
@@ -383,16 +366,5 @@
 		width: 1px;
 		height: 1px;
 		opacity: 0;
-	}
-
-	.notice {
-		display: flex;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 12px 16px;
-	}
-
-	.notice button {
-		font-weight: 600;
 	}
 </style>

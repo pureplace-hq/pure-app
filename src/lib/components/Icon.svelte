@@ -8,6 +8,7 @@
 		photo: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01',
 		edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
 		text: 'M5 7h14M5 12h14M5 17h8',
+		settings: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5',
 		stack: 'M8 8h12v12H8zM16 8V4H4v12h4'
 	};
 

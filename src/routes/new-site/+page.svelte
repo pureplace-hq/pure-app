@@ -16,6 +16,9 @@
 	];
 
 	let name = $state('');
+	// Follows the site name until it is typed in
+	let repoName = $state<string | null>(null);
+	const suggestedRepo = $derived(name.trim() ? slugify(name) : '');
 	let template = $state<Template>('gallery');
 	let creating = $state(false);
 	let error = $state('');
@@ -37,7 +40,7 @@
 		error = '';
 
 		try {
-			repo ??= await provider.createRepo(token, slugify(siteName));
+			repo ??= await provider.createRepo(token, slugify(repoName?.trim() || siteName));
 			await provider.createCommit(token, repo.id, {
 				branch: repo.default_branch,
 				message: 'Create site',
@@ -65,18 +68,35 @@
 </TopBar>
 
 <form onsubmit={create}>
-	<!-- svelte-ignore a11y_autofocus -->
-	<input
-		class="field"
-		bind:value={name}
-		placeholder="Name"
-		aria-label="Name"
-		maxlength="100"
-		autocomplete="off"
-		autofocus
-		required
-		disabled={creating || !!repo}
-	/>
+	<label class="labelled">
+		Site name
+		<!-- svelte-ignore a11y_autofocus -->
+		<input
+			class="field"
+			bind:value={name}
+			placeholder="My Travels"
+			maxlength="100"
+			autocomplete="off"
+			autofocus
+			required
+			disabled={creating}
+		/>
+	</label>
+
+	<label class="labelled">
+		Repo name
+		<input
+			class="field"
+			bind:value={() => repoName ?? suggestedRepo, (value) => (repoName = value)}
+			placeholder="my-travels"
+			onblur={() => (repoName = repoName?.trim() ? slugify(repoName) : null)}
+			maxlength="100"
+			autocomplete="off"
+			autocapitalize="off"
+			spellcheck="false"
+			disabled={creating || !!repo}
+		/>
+	</label>
 
 	<fieldset disabled={creating}>
 		<legend class="sr">Template</legend>
@@ -115,7 +135,7 @@
 		border: 0;
 	}
 
-	label {
+	fieldset label {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -125,11 +145,11 @@
 		cursor: pointer;
 	}
 
-	label:has(:checked) {
+	fieldset label:has(:checked) {
 		color: var(--text);
 	}
 
-	label input,
+	fieldset input,
 	.sr {
 		position: absolute;
 		width: 1px;
@@ -147,11 +167,11 @@
 		border-radius: 16px;
 	}
 
-	label:has(:checked) .preview {
+	fieldset label:has(:checked) .preview {
 		border-color: var(--text);
 	}
 
-	label:has(:focus-visible) .preview {
+	fieldset label:has(:focus-visible) .preview {
 		outline: 2px solid var(--link);
 		outline-offset: 2px;
 	}

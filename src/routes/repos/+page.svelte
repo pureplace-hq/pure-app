@@ -109,6 +109,7 @@
 					</span>
 					<span class="text">
 						<strong>{entry.site.name ?? entry.repo.name}</strong>
+						<span class="repo muted">{entry.repo.full_name.split('/').pop()}</span>
 						<span class="muted">
 							{entry.site.posts.length}
 							{entry.site.posts.length === 1 ? 'post' : 'posts'}
@@ -164,26 +165,19 @@
 		min-width: 0;
 	}
 
-	.text strong {
+	.text strong,
+	.repo {
 		overflow: hidden;
-		font-weight: 600;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
+	.text strong {
+		font-weight: 600;
+	}
+
 	.text .muted {
 		font-size: 13px;
-	}
-
-	.notice {
-		display: flex;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 12px 16px;
-	}
-
-	.notice button {
-		font-weight: 600;
 	}
 
 	.more {

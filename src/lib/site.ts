@@ -142,6 +142,22 @@ function editImage(
 	return node;
 }
 
+/** Changes the site's name, and its picture if one is given. */
+export function updateSite(yml: string, { name, avatar }: { name: string; avatar?: string }) {
+	const doc = parseDocument(yml);
+	if (doc.errors.length > 0 || !isMap(doc.contents)) {
+		throw new Error("This site's pure.yml has a mistake in it.");
+	}
+	const { items } = doc.contents;
+
+	// New settings go at the top, above the long list of posts.
+	if (doc.has('name')) doc.set('name', name);
+	else items.unshift(doc.createPair('name', name) as (typeof items)[number]);
+	if (avatar && doc.has('avatar')) doc.set('avatar', avatar);
+	else if (avatar) items.splice(1, 0, doc.createPair('avatar', avatar) as (typeof items)[number]);
+	return doc.toString({ lineWidth: 0 });
+}
+
 /** Adds a post to the top of pure.yml, leaving everything else in the file alone. */
 export function addPost(yml: string, post: Post): string {
 	const doc = parseDocument(yml);
